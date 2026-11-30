@@ -146,6 +146,13 @@ def manager_thread() -> None:
       params.clear_all(ParamKeyFlag.CLEAR_ON_ONROAD_TRANSITION)
     elif not started and started_prev:
       params.clear_all(ParamKeyFlag.CLEAR_ON_OFFROAD_TRANSITION)
+      # Teramont X fork: the session's car params are otherwise only cleared at the next onroad transition, in a race with
+      # pandad, which reads them the moment it sees `started`.  When pandad wins it programs the panda with the previous
+      # session's CarParams; after a trip-mode change (stock ACC <-> openpilot longitudinal) that is the wrong safety param
+      # and the whole drive shows "Controls Mismatch" (27/11/2026 08:07, 30/11/2026 10:31, car restarted after 4 s).
+      # Dropping them when going offroad leaves nothing stale to read.  The two gates go first: pandad checks them first.
+      for k in ("FirmwareQueryDone", "ControlsReady", "CarParams", "CarParamsSP"):
+        params.remove(k)
 
     ignition = any(ps.ignitionLine or ps.ignitionCan for ps in sm['pandaStates'] if ps.pandaType != log.PandaState.PandaType.unknown)
     if ignition and not ignition_prev:
