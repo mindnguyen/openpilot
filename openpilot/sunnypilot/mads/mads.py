@@ -9,6 +9,7 @@ from openpilot.cereal import log, custom
 
 from opendbc.car import structs
 from opendbc.car.hyundai.values import HyundaiFlags
+from opendbc.car.volkswagen.values import VolkswagenFlags
 from openpilot.common.params import Params
 from openpilot.sunnypilot.mads.helpers import MadsSteeringModeOnBrake, read_steering_mode_param, MADS_NO_ACC_MAIN_BUTTON
 from openpilot.sunnypilot.mads.state import StateMachine, GEARS_ALLOW_PAUSED_SILENT
@@ -46,6 +47,10 @@ class ModularAssistiveDrivingSystem:
       if self.CP.flags & (HyundaiFlags.HAS_LDA_BUTTON | HyundaiFlags.CANFD):
         self.allow_always = True
     if self.CP.brand == "tesla":
+      self.allow_always = True
+    if self.CP.brand == "volkswagen" and self.CP.flags & VolkswagenFlags.MQB_EVO:
+      # MQB Evo has a dedicated Travel Assist button next to the ACC main button: it starts steering by itself,
+      # also while ACC main is off. Switching ACC main off still switches steering off (panda does the same).
       self.allow_always = True
 
     if self.CP.brand in MADS_NO_ACC_MAIN_BUTTON:
