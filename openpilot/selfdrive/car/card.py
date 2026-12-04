@@ -232,7 +232,7 @@ class Car:
       self.v_cruise_helper.initialize_v_cruise(self.CS_prev, self.initial_cruise_speed)
 
     # TODO: mirror the carState.cruiseState struct?
-    CS.vCruise = float(self.v_cruise_helper.v_cruise_kph)
+    CS.vCruise = float(self.v_cruise_helper.v_cruise_real_kph)
     CS.vCruiseCluster = float(self.v_cruise_helper.v_cruise_cluster_kph)
 
     CS_SP_capnp = convert_to_capnp(CS_SP)

@@ -3,6 +3,8 @@ import numpy as np
 
 from opendbc.car.structs import car, CarStateIC
 from openpilot.common.constants import CV
+from openpilot.common.filter_simple import FirstOrderFilter
+from openpilot.common.realtime import DT_CTRL
 from openpilot.sunnypilot.selfdrive.car.cruise_ext import VCruiseHelperSP
 
 
@@ -14,6 +16,15 @@ V_CRUISE_MAX = 145
 V_CRUISE_UNSET = 255
 V_CRUISE_INITIAL = 20
 IMPERIAL_INCREMENT = round(CV.MPH_TO_KPH, 1)  # round here to avoid rounding errors incrementing set speed
+
+# Without PCM cruise the driver picks the set speed by the number on the dash, and many dashes read high
+# (Teramont X: 4.7%). The set speed is therefore kept in dash units and converted to real speed for the planner
+# with the measured real/dash ratio. The ratio can only lower the real target, never raise it.
+CLUSTER_RATIO_MIN = 0.9
+CLUSTER_RATIO_MAX = 1.0
+CLUSTER_RATIO_MIN_SPEED = 8.0  # m/s, below this the dash speed resolution is too coarse
+CLUSTER_RATIO_MAX_ACCEL = 0.5  # m/s^2, the dash speed lags while the speed changes
+CLUSTER_RATIO_RC = 5.0  # s
 
 ButtonEvent = car.CarState.ButtonEvent
 ButtonType = car.CarState.ButtonEvent.Type
@@ -43,14 +54,34 @@ class VCruiseHelper(VCruiseHelperSP):
     self.curve_speed_cap_active = False
     self.curve_speed_cap_baseline_kph = V_CRUISE_UNSET
     self.curve_speed_cap_kph = V_CRUISE_UNSET
+    self.cluster_ratio = CLUSTER_RATIO_MAX
+    self.cluster_ratio_filter = FirstOrderFilter(CLUSTER_RATIO_MAX, CLUSTER_RATIO_RC, DT_CTRL, initialized=False)
 
   @property
   def v_cruise_initialized(self):
     return self.v_cruise_kph != V_CRUISE_UNSET
 
+  @property
+  def v_cruise_real_kph(self):
+    # set speed for the planner; v_cruise_kph itself is in dash units when openpilot owns the set speed
+    if self.CP.pcmCruise or not 0 < self.v_cruise_kph < V_CRUISE_UNSET:
+      return self.v_cruise_kph
+    return self.v_cruise_kph * self.cluster_ratio
+
+  def update_cluster_ratio(self, CS):
+    if (CS.vEgo > CLUSTER_RATIO_MIN_SPEED and CS.vEgoCluster > CLUSTER_RATIO_MIN_SPEED and
+        abs(CS.aEgo) < CLUSTER_RATIO_MAX_ACCEL):
+      ratio = float(np.clip(CS.vEgo / CS.vEgoCluster, CLUSTER_RATIO_MIN, CLUSTER_RATIO_MAX))
+      self.cluster_ratio = self.cluster_ratio_filter.update(ratio)
+
+  @staticmethod
+  def _dash_speed_kph(CS):
+    return (CS.vEgoCluster if CS.vEgoCluster > 0 else CS.vEgo) * CV.MS_TO_KPH
+
   def update_v_cruise(self, CS, CS_IC: CarStateIC, enabled, is_metric, speed_limit_control=False, speed_limit_predicative=False):
     self.v_cruise_kph_last = self.v_cruise_kph
 
+    self.update_cluster_ratio(CS)
     self.get_minimum_set_speed(is_metric)
 
     _enabled = self.update_enabled_state(CS, enabled)
@@ -194,9 +225,9 @@ class VCruiseHelper(VCruiseHelperSP):
     else:
       self.v_cruise_kph += v_cruise_delta * CRUISE_INTERVAL_SIGN[button_type]
 
-    # If set is pressed while overriding, clip cruise speed to minimum of vEgo
+    # If set is pressed while overriding, clip cruise speed to minimum of the dash speed
     if CS.gasPressed and button_type in (ButtonType.decelCruise, ButtonType.setCruise):
-      self.v_cruise_kph = max(self.v_cruise_kph, CS.vEgo * CV.MS_TO_KPH)
+      self.v_cruise_kph = max(self.v_cruise_kph, self._dash_speed_kph(CS))
 
     self.v_cruise_kph = np.clip(round(self.v_cruise_kph, 1), self.v_cruise_min, V_CRUISE_MAX)
 
@@ -220,6 +251,6 @@ class VCruiseHelper(VCruiseHelperSP):
     if any(b.type in (ButtonType.accelCruise, ButtonType.resumeCruise) for b in CS.buttonEvents) and self.v_cruise_initialized:
       self.v_cruise_kph = self.v_cruise_kph_last
     else:
-      self.v_cruise_kph = int(round(np.clip(max(CS.vEgo * CV.MS_TO_KPH, initial_speed), V_CRUISE_INITIAL, V_CRUISE_MAX)))
+      self.v_cruise_kph = int(round(np.clip(max(self._dash_speed_kph(CS), initial_speed), V_CRUISE_INITIAL, V_CRUISE_MAX)))
 
     self.v_cruise_cluster_kph = self.v_cruise_kph
