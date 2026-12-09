@@ -28,6 +28,10 @@ sections:
       label: Standard
     - value: 2
       label: Relaxed
+    - value: 3
+      label: Far
+    - value: 4
+      label: Farthest
     enablement:
     - $ref: '#/macros/longitudinal'
   - key: IntelligentCruiseButtonManagement

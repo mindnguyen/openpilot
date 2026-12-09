@@ -43,8 +43,8 @@ class DynamicSteeringLearnerGraphMici(Widget):
     self._marker_color = rl.Color(255, 90, 90, 240)
     self._plot_x = np.linspace(-CurvatureDLookup.CURVATURE_MAX, CurvatureDLookup.CURVATURE_MAX, CONFIG.sample_points)
     self._cached_lcp_frame = -1
-    self._cached_preview_curve = np.zeros(CONFIG.sample_points, dtype=np.float32)
-    self._cached_fit_curve = np.zeros(CONFIG.sample_points, dtype=np.float32)
+    self._cached_preview_curve: np.ndarray = np.zeros(CONFIG.sample_points, dtype=np.float32)
+    self._cached_fit_curve: np.ndarray = np.zeros(CONFIG.sample_points, dtype=np.float32)
     self._cached_min_y = 0.0
     self._cached_max_y = 2e-5
 
@@ -89,15 +89,15 @@ class DynamicSteeringLearnerGraphMici(Widget):
     if lcp_frame != self._cached_lcp_frame:
       abs_curvatures = np.abs(self._plot_x).astype(np.float64)
       # Recomputes only when lateralCurvatureParameters changes (4Hz); cached across UI frames.
-      self._cached_fit_curve = CurvatureDLookup.interp_curve_value(
+      self._cached_fit_curve = np.asarray(CurvatureDLookup.interp_curve_value(
         fit_corrections, fit_valid, v_ego, abs_curvatures
-      )
+      ))
       # Preview is only populated when ShowDynamicSteeringLearnerGraph is on.
       has_preview = preview_corrections.shape == fit_corrections.shape and np.any(preview_corrections)
       if has_preview:
-        self._cached_preview_curve = CurvatureDLookup.interp_curve_value(
+        self._cached_preview_curve = np.asarray(CurvatureDLookup.interp_curve_value(
           preview_corrections, preview_valid, v_ego, abs_curvatures
-        )
+        ))
       self._cached_min_y, self._cached_max_y = self._compute_y_bounds(self._cached_preview_curve, self._cached_fit_curve)
       self._cached_lcp_frame = lcp_frame
 

@@ -29,7 +29,7 @@ class ExternalLimit:
 
     The file is re-parsed only when its mtime changes, so calling this at planner rate is cheap.  The distance to the
     next sign is reduced by the distance driven since the record was written."""
-    now = time.time() if now is None else now
+    now = time.time() if now is None else now  # noqa: TID251  the record carries the wall-clock time it was written
     try:
       st = os.stat(self.path)
     except OSError:
