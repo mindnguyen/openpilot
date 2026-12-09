@@ -25,7 +25,7 @@ def test_build_here_request():
 def _here_response():
   # straight line of 6 points ~100 m apart along a parallel; encode with precision 5 by hand is tedious, so build
   # the polyline through the decoder's inverse: here we only need decode(), so use a known-good encoded string
-  # for two points and synthesise the rest with a monkeypatched decoder in the test.
+  # for two points and synthesize the rest with a monkeypatched decoder in the test.
   return {"routes": [{"sections": [{
     "polyline": "SYNTH",
     "actions": [
