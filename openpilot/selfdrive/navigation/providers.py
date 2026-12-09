@@ -9,6 +9,9 @@ navd speaks the Mapbox Directions v5 dialect.  Three backends produce it:
   * here    – HERE Routing v8 (https://router.hereapi.com/v8/routes).  Not Mapbox-shaped: here_route_steps()
               turns sections/actions/spans into the same step dialect, and keeps the per-segment speed limit
               (spans=maxSpeed) in step["speed_limits"] so navd can publish navInstruction.speedLimit.
+  * osrm    – OSRM (default the public router.project-osrm.org, OpenStreetMap data).  Mapbox-like steps without
+              banners: osrm_route_steps() adds Vietnamese banners and lane guidance.  navd uses it for a route the
+              HMI app picked on OSRM (app_route.py) and for the reroutes of such a route.
 
 The backend is chosen by a small JSON file so no params/rebuild is needed:
 
@@ -48,7 +51,7 @@ def load_config(path: str = CONFIG_PATH) -> dict:
 
 def provider_name(cfg: dict, mapbox_env_token: str | None) -> str:
   p = str(cfg.get("provider", "")).lower()
-  if p in ("vietmap", "mapbox", "comma", "here"):
+  if p in ("vietmap", "mapbox", "comma", "here", "osrm"):
     return p
   if cfg.get("here_apikey"):
     return "here"
@@ -64,6 +67,8 @@ def build_request(cfg: dict, provider: str, origin, destination, bearing, lang, 
   """Return (url, query params) for a route request origin -> destination ((lon, lat) tuples)."""
   if provider == "here":
     return build_here_request(cfg, origin, destination, lang)
+  if provider == "osrm":
+    return build_osrm_request(cfg, origin, destination, bearing)
   profile = cfg.get("profile", "driving-traffic")
   coords = ";".join(f"{lon:.6f},{lat:.6f}" for lon, lat in (origin, destination))
   params = {
@@ -363,10 +368,128 @@ def here_route_steps(r: dict) -> list[dict]:
   return steps
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# OSRM (OpenStreetMap)
+# ---------------------------------------------------------------------------------------------------------------
+
+OSRM_HOST = "https://router.project-osrm.org"
+
+# steps that are no maneuver: OSRM starts a new step at every change of road name and at notices; navd and the
+# lane advisor would otherwise announce "continue straight" at each of them
+_OSRM_PASSIVE = {"new name", "notification", "use lane"}
+
+_VI_SIDE = {"left": "trái", "right": "phải"}
+
+
+def build_osrm_request(cfg: dict, origin, destination, bearing) -> tuple[str, dict]:
+  host = str(cfg.get("osrm_host") or OSRM_HOST).rstrip("/")
+  coords = ";".join(f"{lon:.6f},{lat:.6f}" for lon, lat in (origin, destination))
+  params = {"overview": "full", "geometries": "geojson", "steps": "true", "alternatives": "false"}
+  if bearing is not None:
+    params["bearings"] = f"{(bearing + 360) % 360:.0f},45;"  # the way the car faces: no U-turn at the start
+  return f"{host}/route/v1/driving/{coords}", params
+
+
+def vi_instruction(mtype: str, modifier: str, name: str = "", exit_no=None) -> str:
+  """A short Vietnamese sentence for a Mapbox/OSRM maneuver ("Rẽ phải vào Nguyễn Văn Nghi")."""
+  mod = modifier or ""
+  side = _VI_SIDE.get(mod.split()[-1], "") if mod else ""
+  if mtype == "arrive":
+    text = "Đến nơi" + (f", bên {side}" if side else "")
+    return text
+  if mtype == "depart":
+    text = "Xuất phát"
+  elif mtype in ("roundabout", "rotary", "roundabout turn"):
+    text = "Vào vòng xuyến" + (f", ra lối thứ {exit_no}" if exit_no else "")
+  elif mtype in ("exit roundabout", "exit rotary"):
+    text = "Ra khỏi vòng xuyến"
+  elif mtype == "fork":
+    text = f"Đi theo nhánh {side}" if side else "Đi thẳng ở ngã ba"
+  elif mtype == "merge":
+    text = "Nhập làn" + (f" bên {side}" if side else "")
+  elif mtype == "on ramp":
+    text = "Lên đường dẫn" + (f" bên {side}" if side else "")
+  elif mtype == "off ramp":
+    text = "Rẽ ra đường nhánh" + (f" bên {side}" if side else "")
+  elif mod == "uturn":
+    text = "Quay đầu"
+  elif mod.startswith("slight") and side:
+    text = f"Chếch {side}"
+  elif mod.startswith("sharp") and side:
+    text = f"Rẽ gắt {side}"
+  elif side:
+    text = f"Rẽ {side}" if mtype != "end of road" else f"Hết đường, rẽ {side}"
+  else:
+    text = "Đi thẳng"
+  return text + (f" vào {name}" if name and mtype not in ("arrive",) else "")
+
+
+def _osrm_lanes(step: dict, modifier: str) -> list[dict]:
+  """Lane components (Mapbox banner dialect) at the step's maneuver, from its first intersection."""
+  lanes = ((step.get("intersections") or [{}])[0] or {}).get("lanes") or []
+  comps = []
+  for ln in lanes:
+    ind = [str(x) for x in (ln.get("indications") or [])]
+    valid = bool(ln.get("valid", False))
+    active_dir = modifier if valid and modifier in ind else (ind[0] if valid and ind else "")
+    comps.append({"type": "lane", "directions": ind, "active": valid, "active_direction": active_dir})
+  return comps
+
+
+def osrm_route_steps(r: dict) -> list[dict]:
+  """OSRM route response (or one route object) -> navd steps: passive steps merged into the one before, each step
+  with the banner of the maneuver that ends it (its road name, the Vietnamese sentence, lane guidance)."""
+  route = r if "legs" in r else ((r.get("routes") or [None])[0] or {})
+  raw = [st for leg in route.get("legs") or [] for st in leg.get("steps") or []]
+  merged: list[dict] = []
+  for st in raw:
+    coords = [[float(x), float(y)] for x, y in ((st.get("geometry") or {}).get("coordinates") or [])]
+    mv = st.get("maneuver") or {}
+    mtype, mod = str(mv.get("type", "")), str(mv.get("modifier", "") or "")
+    passive = mtype in _OSRM_PASSIVE or (mtype in ("continue", "turn") and mod in ("straight", ""))
+    if merged and passive and mtype != "arrive":
+      prev = merged[-1]
+      prev["geometry"]["coordinates"] += coords[1:] if coords and prev["geometry"]["coordinates"] and coords[0] == prev["geometry"]["coordinates"][-1] else coords
+      prev["distance"] += float(st.get("distance", 0) or 0)
+      prev["duration"] += float(st.get("duration", 0) or 0)
+      continue
+    if merged and coords and merged[-1]["geometry"]["coordinates"] and coords[0] != merged[-1]["geometry"]["coordinates"][-1]:
+      coords.insert(0, merged[-1]["geometry"]["coordinates"][-1])
+    if len(coords) == 1:
+      coords.append(list(coords[0]))
+    merged.append({
+      "distance": float(st.get("distance", 0) or 0),
+      "duration": float(st.get("duration", 0) or 0),
+      "name": str(st.get("name") or st.get("ref") or ""),
+      "geometry": {"type": "LineString", "coordinates": coords},
+      "maneuver": {"type": mtype, "modifier": mod, "location": mv.get("location"),
+                   "instruction": vi_instruction(mtype, mod, str(st.get("name") or ""), mv.get("exit"))},
+      "intersections": st.get("intersections") or [],
+      "bannerInstructions": [],
+    })
+  for i, step in enumerate(merged[:-1]):
+    nxt = merged[i + 1]
+    nm = nxt["maneuver"]
+    sentence = nm["instruction"]
+    banner = {"distanceAlongGeometry": step["distance"],
+              "primary": {"text": nxt["name"] or sentence, "type": nm["type"], "modifier": nm["modifier"]}}
+    if sentence != banner["primary"]["text"]:
+      banner["secondary"] = {"text": sentence}
+    lanes = _osrm_lanes(nxt, nm["modifier"])
+    if lanes:
+      banner["sub"] = {"components": lanes}
+    step["bannerInstructions"] = [banner]
+  for step in merged:
+    step.pop("intersections", None)
+  return [st for st in merged if len(st["geometry"]["coordinates"]) >= 2]
+
+
 def route_steps(provider: str, r: dict, near=None) -> list[dict]:
   """Steps for navd from any provider response (empty list when the response has no route)."""
   if provider == "here":
     return here_route_steps(r)
+  if provider == "osrm":
+    return osrm_route_steps(r)
   routes = r.get("routes") or []
   if not routes:
     return []

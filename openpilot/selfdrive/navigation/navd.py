@@ -11,7 +11,7 @@ from openpilot.common.realtime import Ratekeeper
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.navigation.helpers import latest_gps_source
 from openpilot.selfdrive.navigation.route import along_path, local_meters
-from openpilot.selfdrive.navigation import providers
+from openpilot.selfdrive.navigation import app_route, providers
 
 REROUTE_DISTANCE = 25
 MANEUVER_TRANSITION_THRESHOLD = 10
@@ -60,6 +60,10 @@ class RouteEngine:
     self.recompute_hold = 0
     self.reroute_counter = 0
 
+    self.route_source = None  # the provider of the current route, "app" for the one picked on the HMI app
+    self.app_route_stamp = None  # the app route file navd last took or refused (app_route.stamp())
+    self.app_route_peek = (None, None)  # (stamp, destination) of the file as last read, so it is read once
+
     self.mapbox_token = os.environ.get("MAPBOX_TOKEN")
     self.provider_cfg = providers.load_config()
     self.provider = providers.provider_name(self.provider_cfg, self.mapbox_token)
@@ -95,25 +99,48 @@ class RouteEngine:
       self.recompute_hold = 0
       return
     new_destination = (destination['longitude'], destination['latitude'])
+    # a route picked on the app that navd has not looked at yet: take it now, also for the same destination
+    app_new = self.app_route_pending(new_destination)
 
     # Don't recompute when GPS drifts in tunnels
     if not gps_ok and self.step_idx is not None:
       return
     # Parked away from the route (driveway, car park) with the same destination: rerouting every 10 s only burns
     # provider requests (HERE: 3 reroutes in 20 s while parked, 01/11/2026); the first move triggers it anyway
-    if self.step_idx is not None and new_destination == self.nav_destination and self.last_speed < STATIONARY_SPEED:
+    if self.step_idx is not None and new_destination == self.nav_destination and self.last_speed < STATIONARY_SPEED and not app_new:
       return
 
     self.recompute_hold -= 1
-    if (self.should_recompute() or new_destination != self.nav_destination) and self.recompute_hold <= 0:
+    if (self.should_recompute() or new_destination != self.nav_destination or app_new) and (self.recompute_hold <= 0 or app_new):
       self.recompute_hold = RECOMPUTE_HOLD
       self.calculate_route(new_destination)
       self.reroute_counter = 0
 
+  def app_route_pending(self, destination) -> bool:
+    """A new app route file for this destination (commaview writes the file, then NavDestination: until the
+    destination follows, the file waits)."""
+    current = app_route.stamp()
+    if current is None or current == self.app_route_stamp:
+      return False
+    if self.app_route_peek[0] != current:
+      self.app_route_peek = (current, app_route.destination_of(app_route.read()))
+    return app_route.same_place(self.app_route_peek[1], destination)
+
   def calculate_route(self, destination):
     assert self.last_position is not None
     cloudlog.warning(f"Calculating route {self.last_position} -> {destination}")
+    same_destination = destination == self.nav_destination
     self.nav_destination = destination
+
+    # the route the driver picked on the app, once per file: a reroute off it is computed again below
+    current = app_route.stamp()
+    if current is not None and current != self.app_route_stamp and self.app_route_pending(destination):
+      self.app_route_stamp = current
+      steps, why = app_route.steps_for(app_route.read(), destination, self.last_position)
+      if steps:
+        self.set_route(steps, "app")
+        return
+      cloudlog.warning(f"navd app route not used: {why}")
 
     lang = self.params.get('LanguageSetting')
     if lang is not None:
@@ -122,36 +149,44 @@ class RouteEngine:
     # the provider config file can change while driving (key added, provider switched)
     self.provider_cfg = providers.load_config()
     self.provider = providers.provider_name(self.provider_cfg, self.mapbox_token)
+    provider = self.provider
+    # off the route the app picked (OpenStreetMap): reroute on OpenStreetMap too, so the new route still lies on
+    # the roads of the app's map ("app_reroute": "provider" in the config uses the configured provider instead)
+    if same_destination and self.route_source in ("app", "osrm") and self.provider_cfg.get("app_reroute", "osrm") == "osrm":
+      provider = "osrm"
     comma_token = None
-    if self.provider == "comma":
+    if provider == "comma":
       if self.api is None:
         self.api = Api(self.params.get("DongleId"))
       comma_token = self.api.get_token()
 
-    url, params = providers.build_request(self.provider_cfg, self.provider, self.last_position, destination,
+    url, params = providers.build_request(self.provider_cfg, provider, self.last_position, destination,
                                           self.last_bearing, lang, comma_token=comma_token,
                                           mapbox_env_token=self.mapbox_token, comma_host=self.comma_host)
     try:
       resp = requests.get(url, params=params, timeout=10)
       if resp.status_code != 200:
-        cloudlog.event("API request failed", status_code=resp.status_code, text=resp.text[:500], provider=self.provider, error=True)
+        cloudlog.event("API request failed", status_code=resp.status_code, text=resp.text[:500], provider=provider, error=True)
       resp.raise_for_status()
 
       r = resp.json()
-      steps = providers.route_steps(self.provider, r, near=self.last_position)
+      steps = providers.route_steps(provider, r, near=self.last_position)
       if steps:
-        self.route = steps
-        self.route_geometry = [np.array(step['geometry']['coordinates'], dtype=np.float64).reshape((-1, 2)) for step in self.route]
-        self.step_idx = 0
-        cloudlog.warning(f"navd route from {self.provider}: {len(steps)} steps, "
-                         f"{sum(s['distance'] for s in steps) / 1000:.1f} km")
+        self.set_route(steps, provider)
       else:
-        cloudlog.warning(f"Got empty route response from {self.provider}: {str(r)[:200]}")
+        cloudlog.warning(f"Got empty route response from {provider}: {str(r)[:200]}")
         self.clear_route()
 
     except (requests.exceptions.RequestException, ValueError, KeyError, TypeError):
-      cloudlog.exception(f"failed to get route from {self.provider}")
+      cloudlog.exception(f"failed to get route from {provider}")
       self.clear_route()
+
+  def set_route(self, steps, source):
+    self.route = steps
+    self.route_geometry = [np.array(step['geometry']['coordinates'], dtype=np.float64).reshape((-1, 2)) for step in self.route]
+    self.step_idx = 0
+    self.route_source = source
+    cloudlog.warning(f"navd route from {source}: {len(steps)} steps, {sum(s['distance'] for s in steps) / 1000:.1f} km")
 
   def send_instruction(self):
     msg = messaging.new_message('navInstruction', valid=True)
@@ -208,6 +243,7 @@ class RouteEngine:
     self.route_geometry = None
     self.step_idx = None
     self.nav_destination = None
+    self.route_source = None
 
   def should_recompute(self):
     if self.step_idx is None:
