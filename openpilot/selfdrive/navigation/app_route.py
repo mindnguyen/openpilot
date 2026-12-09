@@ -63,7 +63,7 @@ def steps_for(doc: dict | None, destination, position, now: float | None = None)
     return None, "no app route"
   if doc.get("version") != 1 or not isinstance(doc.get("route"), dict):
     return None, "unknown format"
-  now = time.time() if now is None else now
+  now = time.time() if now is None else now  # noqa: TID251  commaview stamps the file with wall-clock time
   created = doc.get("created")
   if not isinstance(created, (int, float)) or now - created > MAX_AGE_S:  # (a clock set by GPS may jump back)
     return None, "too old"

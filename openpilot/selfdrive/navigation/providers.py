@@ -314,7 +314,7 @@ def _span_limits(spans: list[dict], n_points: int) -> list[float]:
 
 def here_route_steps(r: dict) -> list[dict]:
   """HERE Routing v8 response -> Mapbox-dialect steps (geometry, distance, duration, maneuver, bannerInstructions)
-  plus step["speed_limits"] = [(metres from step start where this limit ends, m/s), ...]."""
+  plus step["speed_limits"] = [(meters from step start where this limit ends, m/s), ...]."""
   steps: list[dict] = []
   for sec in (r.get("routes") or [{}])[0].get("sections") or []:
     coords = decode_flexible_polyline(sec.get("polyline") or "")
@@ -404,7 +404,7 @@ def vi_instruction(mtype: str, modifier: str, name: str = "", exit_no=None) -> s
   elif mtype in ("exit roundabout", "exit rotary"):
     text = "Ra khỏi vòng xuyến"
   elif mtype == "fork":
-    text = f"Đi theo nhánh {side}" if side else "Đi thẳng ở ngã ba"
+    text = f"Đi theo nhánh {side}" if side else "Đi thẳng ở ngã ba"  # codespell:ignore ba
   elif mtype == "merge":
     text = "Nhập làn" + (f" bên {side}" if side else "")
   elif mtype == "on ramp":
@@ -449,7 +449,8 @@ def osrm_route_steps(r: dict) -> list[dict]:
     passive = mtype in _OSRM_PASSIVE or (mtype in ("continue", "turn") and mod in ("straight", ""))
     if merged and passive and mtype != "arrive":
       prev = merged[-1]
-      prev["geometry"]["coordinates"] += coords[1:] if coords and prev["geometry"]["coordinates"] and coords[0] == prev["geometry"]["coordinates"][-1] else coords
+      prev_coords = prev["geometry"]["coordinates"]
+      prev_coords += coords[1:] if coords and prev_coords and coords[0] == prev_coords[-1] else coords
       prev["distance"] += float(st.get("distance", 0) or 0)
       prev["duration"] += float(st.get("duration", 0) or 0)
       continue
@@ -497,7 +498,7 @@ def route_steps(provider: str, r: dict, near=None) -> list[dict]:
 
 
 def limit_at(step: dict, along_m: float) -> float:
-  """Speed limit (m/s) at along_m metres into the step, 0 when unknown."""
+  """Speed limit (m/s) at along_m meters into the step, 0 when unknown."""
   runs = step.get("speed_limits") or []
   for end, lim in runs:
     if along_m <= end:

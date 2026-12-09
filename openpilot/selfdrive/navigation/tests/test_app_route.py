@@ -10,7 +10,7 @@ from openpilot.selfdrive.navigation import app_route as A
 from openpilot.selfdrive.navigation import providers as P
 from openpilot.selfdrive.navigation.navd import REROUTE_COUNTER_MIN, RouteEngine
 
-M = 1 / 111319.49  # about a metre of latitude, in degrees
+M = 1 / 111319.49  # about a meter of latitude, in degrees
 
 
 def _step(mtype, modifier, name, coords, distance, lanes=None, exit_no=None):
@@ -80,7 +80,7 @@ def test_osrm_request_and_provider_name():
 def _doc(route=None, dest=None, created=None):
   r = route or _route()
   last = r["legs"][0]["steps"][-1]["geometry"]["coordinates"][-1]
-  return {"version": 1, "source": "osrm", "created": time.time() if created is None else created,
+  return {"version": 1, "source": "osrm", "created": time.time() if created is None else created,  # noqa: TID251
           "destination": dest or list(last), "route": r}
 
 
@@ -89,13 +89,14 @@ def test_app_route_matches_destination_and_car():
   dest = tuple(doc["destination"])
   start = tuple(doc["route"]["legs"][0]["steps"][0]["geometry"]["coordinates"][0])
   steps, why = A.steps_for(doc, dest, start)
-  assert why == "" and len(steps) == 3
+  assert why == "" and steps is not None and len(steps) == 3
   # 20 m from the destination is the same place, 100 m is not
   assert A.steps_for(doc, (dest[0], dest[1] + 20 * M), start)[0] is not None
   assert A.steps_for(doc, (dest[0], dest[1] + 100 * M), start) == (None, "another destination")
   # the car 400 m away from the route: the route was planned somewhere else
   assert A.steps_for(doc, dest, (start[0] - 400 * M, start[1])) == (None, "car not on the route")
-  assert A.steps_for(_doc(created=time.time() - 13 * 3600), dest, start) == (None, "too old")
+  old = time.time() - 13 * 3600  # noqa: TID251
+  assert A.steps_for(_doc(created=old), dest, start) == (None, "too old")
   assert A.steps_for({"version": 2, "route": {}}, dest, start) == (None, "unknown format")
   assert A.steps_for(None, dest, start) == (None, "no app route")
 
@@ -149,7 +150,7 @@ class TestNavdAppRoute(unittest.TestCase):
   def write_app_route(self, route=None, destination=DEST):
     tmp = self.path + ".tmp"
     with open(tmp, "w") as f:
-      json.dump({"version": 1, "source": "osrm", "created": time.time(), "destination": list(destination),
+      json.dump({"version": 1, "source": "osrm", "created": time.time(), "destination": list(destination),  # noqa: TID251
                  "route": route or _route()}, f)
     os.replace(tmp, self.path)
 
@@ -159,7 +160,9 @@ class TestNavdAppRoute(unittest.TestCase):
       self.engine.recompute_route(gps_ok=True)
       get.assert_not_called()
     self.assertEqual(self.engine.route_source, "app")
-    self.assertEqual([s["maneuver"]["type"] for s in self.engine.route], ["depart", "turn", "arrive"])
+    route = self.engine.route
+    assert route is not None
+    self.assertEqual([s["maneuver"]["type"] for s in route], ["depart", "turn", "arrive"])
     self.engine.send_instruction()
     self.assertEqual(self.engine.step_idx, 0)
     # the next seconds: nothing new to do, nothing asked of the provider
@@ -193,7 +196,9 @@ class TestNavdAppRoute(unittest.TestCase):
       self.engine.recompute_route(gps_ok=True)  # recompute_hold and the stationary rule do not hold it back
       get.assert_not_called()
     self.assertIsNot(self.engine.route, first)
-    self.assertEqual(self.engine.route[1]["name"], "Hoàng Văn Thụ")
+    route = self.engine.route
+    assert route is not None
+    self.assertEqual(route[1]["name"], "Hoàng Văn Thụ")
 
   def test_reroute_off_the_app_route_goes_to_osrm(self):
     self.write_app_route()
