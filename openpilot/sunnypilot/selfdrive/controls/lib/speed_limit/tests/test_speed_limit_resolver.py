@@ -12,7 +12,9 @@ from openpilot.common.parameterized import parameterized
 from openpilot.cereal import custom
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import LIMIT_MAX_MAP_DATA_AGE
 
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit import speed_limit_resolver
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.speed_limit_resolver import SpeedLimitResolver, ALL_SOURCES
+from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.external_limit import ExternalLimit
 from openpilot.sunnypilot.selfdrive.controls.lib.speed_limit.common import Policy
 from openpilot.common.test import OpenpilotTestCase
 
@@ -69,7 +71,11 @@ parametrized_policies = parameterized.expand(
 )
 
 
-def resolver_class():
+def resolver_class(mocker):
+  # These tests drive the liveMapDataSP (OSM) path. The Teramont fork takes the map limit from the VietMap Live relay
+  # only (MAP_SOURCE_EXTERNAL_ONLY, covered by TestExternalMapSource), and a record left in /dev/shm must not leak in.
+  mocker.patch.object(speed_limit_resolver, 'MAP_SOURCE_EXTERNAL_ONLY', False)
+  mocker.patch.object(ExternalLimit, 'read', return_value=None)
   return SpeedLimitResolver
 
 
@@ -145,3 +151,21 @@ class TestSpeedLimitResolverValidation(OpenpilotTestCase):
     resolver._get_from_map_data(sm_mock)
     assert resolver.limit_solutions[SpeedLimitSource.map] == 0.
     assert resolver.distance_solutions[SpeedLimitSource.map] == 0.
+
+
+class TestExternalMapSource(OpenpilotTestCase):
+  def test_map_limit_is_the_relay_only(self, mocker):
+    mocker.patch.object(speed_limit_resolver, 'MAP_SOURCE_EXTERNAL_ONLY', True)
+    mocker.patch.object(ExternalLimit, 'read', return_value=None)
+    resolver = SpeedLimitResolver()
+    resolver.policy = Policy.map_data_only
+    sm_mock = setup_sm_mock(mocker)
+
+    resolver.update(20., sm_mock)  # no fresh relay record: no map limit, the OSM value is not a fallback
+    assert resolver.limit_solutions[SpeedLimitSource.map] == 0.
+    assert resolver.source == SpeedLimitSource.none
+
+    mocker.patch.object(ExternalLimit, 'read', return_value=(80 / 3.6, 0., 0.))
+    resolver.update(20., sm_mock)
+    assert resolver.speed_limit == 80 / 3.6
+    assert resolver.source == SpeedLimitSource.map
