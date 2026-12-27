@@ -94,10 +94,11 @@ _services: dict[str, tuple] = {
   "carControlSP": (True, 100., 10),
   "carStateSP": (True, 100., 10),
   "liveMapDataSP": (True, 1., 1),
-  "modelDataV2SP": (True, 20., None, QueueSize.BIG),
-  "liveLocationKalman": (True, 20.),
+  "modelDataV2SP": (True, 20., 10, QueueSize.BIG),
+  "gpsLocationSP": (True, 20., 20),
 
   # infiniteCable
+  "onroadEventsIC": (True, 1., 1),
   "lateralCurvatureParameters": (True, 4., 1),
   "carStateIC": (True, 100., 10),
   "carControlIC": (True, 100., 10),
@@ -116,7 +117,6 @@ _services: dict[str, tuple] = {
   "livestreamNarrowRoadEncodeData": (False, 20., None, QueueSize.MEDIUM),
   "livestreamCabinEncodeData": (False, 20., None, QueueSize.MEDIUM),
   "customReservedRawData0": (True, 0.),
-  "voiceCommand": (True, 0.),
 }
 SERVICE_LIST = {name: Service(*vals) for
                 idx, (name, vals) in enumerate(_services.items())}

@@ -1,4 +1,4 @@
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.selfdrive.ui.mici.onroad.dynamic_steering_learner_graph import CONFIG as STEERING_GRAPH_CONFIG
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
@@ -27,18 +27,18 @@ class EgpuTemperatureOverlay(Widget):
     self._vram_temp: float | None = None
     self._available = False
     self._shown_this_drive = False
-    self._started_frame = -1
+    ui_state.add_offroad_transition_callback(self._reset_drive)
+
+  def _reset_drive(self) -> None:
+    self._available = False
+    self._shown_this_drive = False
+    self._core_temp = None
+    self._vram_temp = None
 
   def _update_state(self) -> None:
     sm = ui_state.sm
-    if ui_state.started_frame != self._started_frame:
-      self._started_frame = ui_state.started_frame
-      self._shown_this_drive = False
-      self._core_temp = None
-      self._vram_temp = None
-
-    self._available = (sm.seen["chestnutState"] and sm.alive["chestnutState"] and sm.valid["chestnutState"] and
-                       sm.recv_frame["chestnutState"] >= ui_state.started_frame)
+    self._available = (ui_state.started and ui_state.received_since_started("chestnutState") and
+                       sm.alive["chestnutState"] and sm.valid["chestnutState"])
 
     if self._available and (sm.updated["chestnutState"] or self._core_temp is None or self._vram_temp is None):
       self._core_temp = float(sm["chestnutState"].tempC)
