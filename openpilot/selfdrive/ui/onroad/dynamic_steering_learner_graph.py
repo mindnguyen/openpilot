@@ -1,8 +1,9 @@
+import itertools
 import time
 from dataclasses import dataclass
 
 import numpy as np
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.params import Params
 from openpilot.selfdrive.locationd.curvatured import CurvatureDLookup
@@ -52,8 +53,8 @@ class DynamicSteeringLearnerGraph(Widget):
     self._muted_text_color = rl.Color(200, 200, 200, 220)
     self._plot_x = np.linspace(-CurvatureDLookup.CURVATURE_MAX, CurvatureDLookup.CURVATURE_MAX, CONFIG.sample_points)
     self._cached_lcp_frame = -1
-    self._cached_preview_curve: np.ndarray = np.zeros(CONFIG.sample_points, dtype=np.float32)
-    self._cached_fit_curve: np.ndarray = np.zeros(CONFIG.sample_points, dtype=np.float32)
+    self._cached_preview_curve = np.zeros(CONFIG.sample_points, dtype=np.float32)
+    self._cached_fit_curve = np.zeros(CONFIG.sample_points, dtype=np.float32)
     self._cached_min_y = 0.0
     self._cached_max_y = 2e-5
 
@@ -105,8 +106,10 @@ class DynamicSteeringLearnerGraph(Widget):
       has_preview = preview_corrections.shape == fit_corrections.shape and np.any(preview_corrections)
       if has_preview:
         self._cached_preview_curve = np.asarray(CurvatureDLookup.interp_curve_value(
-          preview_corrections, preview_valid, v_ego, abs_curvatures
+          preview_corrections, preview_valid, v_ego, abs_curvatures, apply=False
         ))
+      else:
+        self._cached_preview_curve.fill(0.0)
       self._cached_min_y, self._cached_max_y = self._compute_y_bounds(self._cached_preview_curve, self._cached_fit_curve)
       self._cached_lcp_frame = lcp_frame
 
@@ -116,10 +119,10 @@ class DynamicSteeringLearnerGraph(Widget):
     if not self._display_enabled:
       return
 
-    sm = ui_state.sm
-    if sm.recv_frame["carState"] < ui_state.started_frame or sm.recv_frame["controlsState"] < ui_state.started_frame:
+    if not (ui_state.received_since_started("carState") and ui_state.received_since_started("controlsState")):
       return
 
+    sm = ui_state.sm
     # When curvatured is not running for this car, render a placeholder instead of
     # doing any interpolation work.
     lcp = sm["lateralCurvatureParameters"]
@@ -226,10 +229,10 @@ class DynamicSteeringLearnerGraph(Widget):
       preview_points.append(rl.Vector2(float(x), float(preview_y)))
       actual_points.append(rl.Vector2(float(x), float(actual_y)))
 
-    for p0, p1 in zip(preview_points[:-1], preview_points[1:], strict=True):
+    for p0, p1 in itertools.pairwise(preview_points):
       rl.draw_line_ex(p0, p1, 1.5, self._preview_curve_color)
     curve_color = self._curve_color if curve_valid else self._curve_invalid_color
-    for p0, p1 in zip(actual_points[:-1], actual_points[1:], strict=True):
+    for p0, p1 in itertools.pairwise(actual_points):
       rl.draw_line_ex(p0, p1, 4.0, curve_color)
     return preview_curve, corrections, min_y, max_y
 

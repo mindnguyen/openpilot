@@ -1,7 +1,7 @@
 import time
 from dataclasses import dataclass
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui.ui_state import ui_state
@@ -55,7 +55,7 @@ class BatteryDetails(Widget):
       return
 
     sm = ui_state.sm
-    if (sm.recv_frame["carStateIC"] < ui_state.started_frame or
+    if (not ui_state.received_since_started("carStateIC") or
         not sm.valid["carStateIC"] or not sm.alive["carStateIC"]):
       self._reset_values()
       return

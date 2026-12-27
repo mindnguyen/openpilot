@@ -2,14 +2,14 @@
 
 navd speaks the Mapbox Directions v5 dialect.  Three backends produce it:
 
-  * comma   – comma's proxy (API_HOST/v1/nav, device JWT).  Historical default.
-  * mapbox  – api.mapbox.com with a user token.
-  * vietmap – VietMap Navigation endpoint, which is Mapbox-v5 compatible
+  * comma   - comma's proxy (API_HOST/v1/nav, device JWT).  Historical default.
+  * mapbox  - api.mapbox.com with a user token.
+  * vietmap - VietMap Navigation endpoint, which is Mapbox-v5 compatible
               (https://maps.vietmap.vn/api/navigations/route/directions/v5/mapbox/<profile>/<coords>?apikey=...).
-  * here    – HERE Routing v8 (https://router.hereapi.com/v8/routes).  Not Mapbox-shaped: here_route_steps()
+  * here    - HERE Routing v8 (https://router.hereapi.com/v8/routes).  Not Mapbox-shaped: here_route_steps()
               turns sections/actions/spans into the same step dialect, and keeps the per-segment speed limit
               (spans=maxSpeed) in step["speed_limits"] so navd can publish navInstruction.speedLimit.
-  * osrm    – OSRM (default the public router.project-osrm.org, OpenStreetMap data).  Mapbox-like steps without
+  * osrm    - OSRM (default the public router.project-osrm.org, OpenStreetMap data).  Mapbox-like steps without
               banners: osrm_route_steps() adds Vietnamese banners and lane guidance.  navd uses it for a route the
               HMI app picked on OSRM (app_route.py) and for the reroutes of such a route.
 

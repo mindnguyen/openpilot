@@ -1,8 +1,8 @@
 import json
-from collections.abc import Callable
 import os
+from collections.abc import Callable
 
-import pyray as rl
+import raylib_nb as rl
 
 from openpilot.common.basedir import BASEDIR
 from openpilot.selfdrive.ui.mici.widgets.button import BigButton

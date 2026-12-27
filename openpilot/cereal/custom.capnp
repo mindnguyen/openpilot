@@ -138,6 +138,9 @@ struct ModelManagerSP @0xaedffd8f31e7b55d {
     status @0 :DownloadStatus;
     progress @1 :Float32;
     eta @2 :UInt32;
+    speed @3 :Float32;
+    canceling @4 :Bool;
+    resuming @5 :Bool;
   }
 
   struct Chunk {
@@ -357,8 +360,8 @@ struct OnroadEventSP @0xda96579883444c35 {
     e2eChime @23;
     laneChangeRoadEdge @24;
     bigModelReady @25;
-    voiceCruiseSet @26;
-    voiceCruiseRejected @27;
+    blendfulEnabled @26;
+    blendfulDisabled @27;
   }
 }
 
@@ -467,6 +470,13 @@ struct ModelDataV2SP @0xa1680744031fdb2d {
   laneTurnDirection @0 :TurnDirection;
   leftLaneChangeEdgeBlock @1 :Bool;
   rightLaneChangeEdgeBlock @2 :Bool;
+  blendfulCurvature @3 :Float32;
+  blendfulTrust @4 :Float32;
+  modelCurvature @5 :Float32;
+  blendfulGoingAround @6 :Bool;
+  blendfulLeftProb @7 :Float32;
+  blendfulRightProb @8 :Float32;
+  blendfulLaneWidth @9 :Float32;
 
   enum TurnDirection {
     none @0;
@@ -475,14 +485,16 @@ struct ModelDataV2SP @0xa1680744031fdb2d {
   }
 }
 
-struct VoiceCommand @0xcb9fd56c7057593a {
-  # "Hi Comma, giam ve 50": published by voiced once per command heard after the wake phrase
-  commandId @0 :UInt32;
-  accepted @1 :Bool;
-  targetSpeed @2 :Float32;  # new set speed in the display unit (km/h when isMetric)
-  isMetric @3 :Bool;
-  text @4 :Text;            # what the recognizer heard
-  reason @5 :Text;          # why it was rejected
+struct GpsLocationSP @0xcb9fd56c7057593a {
+  latitude @0 :Float64;
+  longitude @1 :Float64;
+  speed @2 :Float32;
+  bearingDeg @3 :Float32;
+  horizontalAccuracy @4 :Float32;  # m
+  bearingAccuracyDeg @5 :Float32;
+  hasFix @6 :Bool;
+  gpsOK @7 :Bool;  # a raw fix arrived in the last 2 s
+  fused @8 :Bool;  # false while passing the raw fix through
 }
 
 struct CustomReserved11 @0xc2243c65e0340384 {
@@ -491,11 +503,40 @@ struct CustomReserved11 @0xc2243c65e0340384 {
 struct CustomReserved12 @0x9ccdc8676701b412 {
 }
 
-struct CustomReserved13 @0xcd96dafb67a082d0 {
+# infiniteCable claims reserved custom slots from the high end.
+struct OnroadEventIC @0xcd96dafb67a082d0 {
+  events @0 :List(Event);
+
+  struct Event {
+    name @0 :EventName;
+    enable @1 :Bool;
+    noEntry @2 :Bool;
+    warning @3 :Bool;
+    userDisable @4 :Bool;
+    softDisable @5 :Bool;
+    immediateDisable @6 :Bool;
+    preEnable @7 :Bool;
+    permanent @8 :Bool;
+    overrideLongitudinal @9 :Bool;
+    overrideLateral @10 :Bool;
+  }
+
+  enum EventName {
+    steerFaultWarning @0;
+    dashcamModeRadDisEngOn @1;
+    radarDisableFailed @2;
+  }
 }
 
 struct ControlsStateIC @0xb057204d7deadf3f {
   modelDesiredCurvature @0 :Float32;
+  curvatureLearning @1 :CurvatureLearning;
+
+  struct CurvatureLearning {
+    valid @0 :Bool;
+    desiredCurvature @1 :Float32;
+    correction @2 :Float32;  # additive correction requested before actuator limits
+  }
 }
 
 struct LongitudinalPlanIC @0xbd443b539493bc68 {

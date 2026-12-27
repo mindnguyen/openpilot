@@ -19,6 +19,7 @@ from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
 from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
 from openpilot.selfdrive.controls.lib.latcontrol_curvature import LatControlCurvature
 from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
+from openpilot.sunnypilot.selfdrive.controls.lib.latcontrol_torque_v0 import LatControlTorque as LatControlTorqueV0
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
 from openpilot.selfdrive.modeld.modeld import LAT_SMOOTH_SECONDS
 from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
@@ -64,6 +65,8 @@ class Controls(ControlsExt):
     self.roll_compensation = 0.0
     self.model_desired_curvature = 0.0
     self.desired_curvature = 0.0
+    self.curvature_correction = 0.0
+    self.curvature_learning_valid = False
 
     self.enable_curvature_controller = self.params.get_bool("EnableCurvatureController")
     self.enable_curvatured = self.params.get_bool("EnableCurvatureD")
@@ -82,7 +85,6 @@ class Controls(ControlsExt):
 
     self.LoC = LongControl(self.CP, self.CP_SP)
     self.VM = VehicleModel(self.CP)
-    self.curvatured = CurvatureDController() if self.CP.steerControlType == car.CarParams.SteerControlType.curvature else None
     self.LaC: LatControl
     if (self.CP.steerControlType == car.CarParams.SteerControlType.angle):
       self.LaC = LatControlAngle(self.CP, self.CP_SP, self.CI, DT_CTRL)
@@ -93,7 +95,9 @@ class Controls(ControlsExt):
     elif self.CP.lateralTuning.which() == 'torque':
       self.LaC = LatControlTorque(self.CP, self.CP_SP, self.CI, DT_CTRL)
 
-    self.LaC = ControlsExt.initialize_lateral_control(self, self.LaC, self.CI, DT_CTRL)
+    if not isinstance(self.LaC, LatControlCurvature):
+      self.LaC = ControlsExt.initialize_lateral_control(self, self.LaC, self.CI, DT_CTRL)
+    self.curvatured = CurvatureDController() if isinstance(self.LaC, LatControlCurvature) else None
 
   def update(self):
     self.sm.update(15)
@@ -107,7 +111,7 @@ class Controls(ControlsExt):
     if self.param_counter >= 100:
       self.param_counter = 0
       self.enable_curvature_controller = self.params.get_bool("EnableCurvatureController")
-      if self.CP.steerControlType == car.CarParams.SteerControlType.curvature:
+      if isinstance(self.LaC, LatControlCurvature):
         self.LaC.set_pid_enabled(self.enable_curvature_controller)
       self.enable_smooth_steer = self.params.get_bool("EnableSmoothSteer")
       self.enable_speed_limit_control = self.params.get_bool("EnableSpeedLimitControl")
@@ -133,7 +137,7 @@ class Controls(ControlsExt):
     self.roll_compensation = -self.VM.roll_compensation(lp.roll, CS.vEgo)
 
     # Update Torque Params
-    if self.CP.lateralTuning.which() == 'torque':
+    if isinstance(self.LaC, (LatControlTorque, LatControlTorqueV0)):
       torque_params = self.sm['lateralTorqueParameters']
       if self.sm.all_checks(['lateralTorqueParameters']) and torque_params.useParams:
         self.LaC.update_torque_parameters(torque_params.latAccelFactorFiltered, torque_params.latAccelOffsetFiltered,
@@ -144,13 +148,6 @@ class Controls(ControlsExt):
       self.LaC.extension.update_model_v2(self.sm['modelV2'])
 
       self.LaC.extension.update_lateral_lag(self.lat_delay)
-
-    if self.CP.steerControlType == car.CarParams.SteerControlType.curvature:
-      curvature_params = self.sm['lateralCurvatureParameters']
-      if self.sm.all_checks(['lateralCurvatureParameters']) and curvature_params.useParams:
-        self.curvatured.update_live_params(curvature_params)
-      else:
-        self.curvatured.reset()
 
     long_plan = self.sm['longitudinalPlan']
     model_v2 = self.sm['modelV2']
@@ -197,15 +194,14 @@ class Controls(ControlsExt):
     self.model_desired_curvature = float(model_v2.action.desiredCurvature)
     if self.enable_smooth_steer:
       new_desired_curvature = self.smooth_steer.update(new_desired_curvature)
-    if self.CP.steerControlType == car.CarParams.SteerControlType.curvature:
-      self.LaC.set_steering_slightly_pressed(CS_IC.steeringSlightlyPressed)
-      # CurvatureD correction routed as additive term on the controller output (not setpoint shift)
-      if CC.latActive and self.enable_curvatured and self.sm.all_checks(['lateralCurvatureParameters']):
-        correction = self.curvatured.get_correction(self.desired_curvature, CS.vEgo)
-      else:
-        correction = 0.0
-      self.LaC.set_curvature_correction(correction)
     self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
+    if self.curvatured is not None and isinstance(self.LaC, LatControlCurvature):
+      self.curvatured.update_from_submaster(self.sm)
+      self.LaC.set_steering_slightly_pressed(CS_IC.steeringSlightlyPressed)
+      apply_correction = CC.latActive and self.enable_curvatured
+      self.curvature_correction = self.curvatured.get_correction(self.desired_curvature, CS.vEgo) if apply_correction else 0.0
+      self.LaC.set_curvature_correction(self.curvature_correction)
+      self.curvature_learning_valid = CC.latActive and not curvature_limited and not self.sm.valid['lateralManeuverPlan']
     lat_delay = self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS
 
     actuators.curvature = self.desired_curvature
@@ -272,7 +268,7 @@ class Controls(ControlsExt):
       hudControl.leftLaneDepart = self.sm['driverAssistance'].leftLaneDeparture
       hudControl.rightLaneDepart = self.sm['driverAssistance'].rightLaneDeparture
 
-    if self.get_lat_active(self.sm):
+    if self.lat_active:
       CO = self.sm['carOutput']
       if self.CP.steerControlType == car.CarParams.SteerControlType.angle:
         self.steer_limited_by_safety = abs(CC.actuators.steeringAngleDeg - CO.actuatorsOutput.steeringAngleDeg) > \
@@ -323,7 +319,13 @@ class Controls(ControlsExt):
     # controlsStateIC
     cs_ic_send = messaging.new_message('controlsStateIC')
     cs_ic_send.valid = CS.canValid
-    cs_ic_send.controlsStateIC.modelDesiredCurvature = self.model_desired_curvature
+    cs_ic = cs_ic_send.controlsStateIC
+    cs_ic.modelDesiredCurvature = self.model_desired_curvature
+    if self.curvature_learning_valid and self.enable_curvatured and math.isfinite(lac_log.output) and not lac_log.saturated:
+      learning = cs_ic.init('curvatureLearning')
+      learning.valid = True
+      learning.desiredCurvature = self.desired_curvature
+      learning.correction = self.curvature_correction
     self.pm.send('controlsStateIC', cs_ic_send)
 
     # carControl
