@@ -1,5 +1,4 @@
 import json
-from collections.abc import Callable
 import os
 from collections.abc import Callable
 

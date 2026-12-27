@@ -1,3 +1,4 @@
+import itertools
 import time
 from dataclasses import dataclass
 
@@ -178,16 +179,16 @@ class DynamicSteeringLearnerGraphMici(Widget):
       preview_points.append(rl.Vector2(float(x), float(preview_y)))
       actual_points.append(rl.Vector2(float(x), float(actual_y)))
 
-    for p0, p1 in zip(preview_points[:-1], preview_points[1:], strict=True):
+    for p0, p1 in itertools.pairwise(preview_points):
       rl.draw_line_ex(p0, p1, 4.2, self._preview_glow_color)
-    for p0, p1 in zip(preview_points[:-1], preview_points[1:], strict=True):
+    for p0, p1 in itertools.pairwise(preview_points):
       rl.draw_line_ex(p0, p1, 2.0, self._preview_curve_color)
 
     curve_glow_color = self._curve_glow_color if curve_valid else self._curve_invalid_glow_color
     curve_color = self._curve_color if curve_valid else self._curve_invalid_color
-    for p0, p1 in zip(actual_points[:-1], actual_points[1:], strict=True):
+    for p0, p1 in itertools.pairwise(actual_points):
       rl.draw_line_ex(p0, p1, 6.4, curve_glow_color)
-    for p0, p1 in zip(actual_points[:-1], actual_points[1:], strict=True):
+    for p0, p1 in itertools.pairwise(actual_points):
       rl.draw_line_ex(p0, p1, 3.4, curve_color)
 
     marker_alpha = float(np.clip(

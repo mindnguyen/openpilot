@@ -1,3 +1,4 @@
+import itertools
 import time
 from dataclasses import dataclass
 
@@ -228,10 +229,10 @@ class DynamicSteeringLearnerGraph(Widget):
       preview_points.append(rl.Vector2(float(x), float(preview_y)))
       actual_points.append(rl.Vector2(float(x), float(actual_y)))
 
-    for p0, p1 in zip(preview_points[:-1], preview_points[1:], strict=True):
+    for p0, p1 in itertools.pairwise(preview_points):
       rl.draw_line_ex(p0, p1, 1.5, self._preview_curve_color)
     curve_color = self._curve_color if curve_valid else self._curve_invalid_color
-    for p0, p1 in zip(actual_points[:-1], actual_points[1:], strict=True):
+    for p0, p1 in itertools.pairwise(actual_points):
       rl.draw_line_ex(p0, p1, 4.0, curve_color)
     return preview_curve, corrections, min_y, max_y
 
