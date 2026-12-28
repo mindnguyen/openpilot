@@ -31,6 +31,21 @@ def _adapter_class():
     # MADS's state rides on selfdriveStateSP; engaged() below reads it
     IN_CONTROL_SERVICES = ('carState', 'selfdriveState', 'selfdriveStateSP')
 
+    def small_reset(self, small):
+      # stock modeld's ModelState and modeld_v2's native adapter swap each recurrent
+      # state with its next_ output after every frame, so the state the next frame
+      # reads is either tensor of the pair. jetlink's own reset holds only the
+      # input_queues entries it saw before the frame loop, which after an odd number
+      # of small frames are the outputs, and a hand-back then resumes from the
+      # history of before the swap: zero both, as zoompilot's adapter does. A legacy
+      # bundle swaps nothing and is left to jetlink (None)
+      state = getattr(small, 'adapter', small)  # modeld_v2 keeps them on its adapter
+      if not all(hasattr(state, name) for name in ('input_queues', 'state_pairs', 'packed_input', 'outputs')):
+        return super().small_reset(small)
+      from jetlink.openpilot.warp import reset_queues
+      queues = [q for name, next_name in state.state_pairs.items() for q in (state.input_queues[name], state.outputs[next_name])]
+      return reset_queues(queues, (state.packed_input,), getattr(small, 'prev_desire', None))
+
     def model_constants(self):
       # modeld_tinygrad (modeld_v2) reads its own ModelConstants off the model
       from openpilot.sunnypilot.modeld_v2.constants import ModelConstants

@@ -272,4 +272,26 @@ EVENTS_SP: dict[int, dict[str, Alert | AlertCallbackType]] = {
       AlertStatus.normal, AlertSize.small,
       Priority.LOW, VisualAlert.none, AudibleAlert.none, 2.),
   },
+
+  # Jetlink's big model ready while openpilot or MADS is in control: it swaps in only when
+  # nothing is, so this only says so, for the 3 s selfdrived raises it. PERMANENT has no say
+  # in engaging
+  EventNameSP.bigModelAvailable: {
+    ET.PERMANENT: Alert(
+      "Big Model Ready",
+      "Re-engage to switch",
+      AlertStatus.normal, AlertSize.mid,
+      Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .2),
+  },
+
+  # Jetlink's big model lost or too slow while in control: the small model drives on from a
+  # reset history and nothing disengages. A WARNING and nothing else, as loud as a soft
+  # disable for the 5 s selfdrived raises it; a disengage ends it
+  EventNameSP.bigModelLinkLost: {
+    ET.WARNING: Alert(
+      "Big Model Lost",
+      "Using small model",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.MID, VisualAlert.steerRequired, AudibleAlert.warningSoft, .2),
+  },
 }

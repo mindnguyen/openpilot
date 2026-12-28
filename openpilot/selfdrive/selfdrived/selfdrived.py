@@ -248,6 +248,10 @@ class SelfdriveD:
       model_ok = self.sm.alive['modelV2'] and self.sm.valid['modelV2']
       # in control: the same rule as the jetlink adapter's engaged(), MADS paused included
       flags = self.jetlink_swaps.update(model_ok, model_ok and self.sm['modelV2'].big, self.enabled or self.mads.enabled)
+      if flags.offer:
+        self.events_sp.add(custom.OnroadEventSP.EventName.bigModelAvailable)  # ready while in control: it swaps in after a full disengage
+      if flags.link_lost:
+        self.events_sp.add(custom.OnroadEventSP.EventName.bigModelLinkLost)  # the small model drives on; a warning, nothing disengages
       if flags.no_entry:
         self.events.add(EventName.bigModelLoading)  # no engaging for the second after a swap
       if flags.chime:

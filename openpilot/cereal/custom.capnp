@@ -362,6 +362,8 @@ struct OnroadEventSP @0xda96579883444c35 {
     bigModelReady @25;
     blendfulEnabled @26;
     blendfulDisabled @27;
+    bigModelAvailable @28;
+    bigModelLinkLost @29;
   }
 }
 
