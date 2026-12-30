@@ -455,6 +455,8 @@ struct BackupManagerSP @0xf98d843bfd7004a3 {
 
 struct CarStateSP @0xb86e6369214c01c8 {
   speedLimit @0 :Float32;
+  leftBlinkerLamp @1 :Bool;  # the lamp itself, whoever asked for it
+  rightBlinkerLamp @2 :Bool;
 }
 
 struct LiveMapDataSP @0xf416ec09499d9d19 {
@@ -477,6 +479,17 @@ struct ModelDataV2SP @0xa1680744031fdb2d {
   blendfulLeftProb @7 :Float32;
   blendfulRightProb @8 :Float32;
   blendfulLaneWidth @9 :Float32;
+  appLaneChangeId @10 :UInt32;
+  appLaneChangeState @11 :AppLaneChangeState;
+  appLaneChangeReason @12 :Text;
+
+  enum AppLaneChangeState {
+    idle @0;
+    signaling @1;
+    changing @2;
+    done @3;
+    cancelled @4;
+  }
 
   enum TurnDirection {
     none @0;
