@@ -3,6 +3,8 @@ from opendbc.car.structs import car
 from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N
 from openpilot.common.pid import PIDController
+from openpilot.common.params import Params
+from openpilot.selfdrive.controls.lib.limo_stop import LimoStop
 from openpilot.selfdrive.modeld.constants import ModelConstants
 
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
@@ -47,6 +49,9 @@ class LongControl:
     self.pid = PIDController(0.0, (CP.longitudinalTuning.kiBP, CP.longitudinalTuning.kiV),
                              rate=1 / DT_CTRL)
     self.last_output_accel = 0.0
+    # Trial (Volkswagen MQB Evo long): ease the brake as the car rolls to a stop, see limo_stop.py.
+    # Read once per start of the car; param LimoStop = 0 gives the stock stop back.
+    self.limo = LimoStop(DT_CTRL) if CP.brand == "volkswagen" and Params().get_bool("LimoStop") else None
 
   def reset(self):
     self.pid.reset()
@@ -59,9 +64,17 @@ class LongControl:
     self.long_control_state = long_control_state_trans(self.CP_SP, active, self.long_control_state,
                                                        should_stop, CS.brakePressed,
                                                        CS.cruiseState.standstill)
+    if self.limo is not None and self.long_control_state != LongCtrlState.stopping:
+      self.limo.reset()
+
     if self.long_control_state == LongCtrlState.off:
       self.reset()
       output_accel = 0.
+
+    elif self.long_control_state == LongCtrlState.stopping and self.limo is not None:
+      output_accel = self.limo.update(self.last_output_accel, a_target, v_ego=CS.vEgo, standstill=CS.standstill,
+                                      stop_accel=self.CP.stopAccel)
+      self.reset()
 
     elif self.long_control_state == LongCtrlState.stopping:
       output_accel = self.last_output_accel
