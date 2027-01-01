@@ -1,4 +1,4 @@
-"""Limo stop: ease the brake as the car rolls to a stop, then hold.
+"""VBS, Vehicle Brakes Smoothly: ease the brake as the car rolls to a stop, then hold.
 
 Stock longcontrol, once the planner says should_stop, keeps the last brake request
 (or walks it down to stopAccel) while the car is still rolling. The brake is then at
@@ -10,8 +10,9 @@ brake. Once it stands, go to stopAccel as stock does, to hold. A plan that brake
 harder than URGENT, or a roll that does not end within MAX_ROLL_S, goes straight
 back to the stock behaviour.
 
-Adapted from qmpilot's vf_limo_stop.py (MIT, https://github.com/qmpilot-vn/openpilot),
-written there for VinFast; trial on the Volkswagen MQB Evo long path (param LimoStop).
+Trial on the Volkswagen MQB Evo long path, switched by param VBS (1 on, 0 stock stop).
+Adapted from the "limo stop" in qmpilot's vf_limo_stop.py, written there for VinFast
+(MIT, https://github.com/qmpilot-vn/openpilot).
 """
 
 ROLL_V = 0.02         # [m/s] under this, or standstill, the car has stopped
@@ -22,7 +23,7 @@ MAX_ROLL_S = 2.5      # [s] a stop still rolling after this falls back to stock
 STOP_RATE = 1.0       # [m/s³] stock walk-down rate to stopAccel
 
 
-class LimoStop:
+class VehicleBrakesSmoothly:
   def __init__(self, dt: float):
     self.dt = dt
     self.reset()
